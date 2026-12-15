@@ -1087,7 +1087,7 @@ export default function CollezioneTolkien() {
     try {
       await booksApi.delete(book.id);
       setUserBooks(prev => prev.filter(b => b.id !== book.id));
-      toast('Libro eliminato', 'success');
+      toast('Libro spostato nel cestino', 'success');
     } catch { toast('Errore nell\'eliminazione', 'error'); }
   }
 

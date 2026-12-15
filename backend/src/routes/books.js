@@ -6,6 +6,10 @@ const path = require('path');
 const fs = require('fs');
 const axios = require('axios');
 
+const { cestina } = require('../cestino');
+const { nuovoInventario } = require('../db/inventario');
+const { normalizzaIsbn } = require('../services/isbn');
+
 const UPLOADS_DIR = path.join(__dirname, '../../../uploads/covers');
 
 // Helper: arricchisce libro con autori
@@ -19,6 +23,7 @@ function enrichBook(db, book, { full = true } = {}) {
   const base = {
     ...book,
     tags: safeJson(book.tags, []),
+    subjects: safeJson(book.subjects, []),
     inscriptions: safeJson(book.inscriptions, []),
     cover_palette: safeJson(book.cover_palette, null),
     value_log: safeJson(book.value_log, []),
@@ -89,6 +94,8 @@ router.get('/', (req, res) => {
   if (language) { where.push('b.language = ?'); params.push(language); }
   if (year_from) { where.push('b.year >= ?'); params.push(Number(year_from)); }
   if (year_to) { where.push('b.year <= ?'); params.push(Number(year_to)); }
+  if (req.query.dewey) { where.push('b.dewey LIKE ?'); params.push(String(req.query.dewey).trim() + '%'); }
+  if (req.query.work_id) { where.push('b.work_id = ?'); params.push(req.query.work_id); }
   if (signed === '1') { where.push('b.signed = 1'); }
   if (favorite === '1') { where.push('b.favorite = 1'); }
   if (active_loan === '1') {
@@ -180,18 +187,14 @@ router.get('/:id', (req, res) => {
   const related = db.prepare(`
     SELECT b.*, rb.relation_type FROM books b JOIN related_books rb ON b.id = rb.related_id WHERE rb.book_id = ?
   `).all(book.id);
-  res.json({ ...enrichBook(db, book), notes, loans, shelves, related });
+  const copies = db.prepare('SELECT * FROM copies WHERE book_id = ? ORDER BY numero').all(book.id)
+    .map(c => ({ ...c, inscriptions: safeJson(c.inscriptions, []) }));
+  const work = book.work_id ? db.prepare('SELECT * FROM works WHERE id = ?').get(book.work_id) : null;
+  res.json({ ...enrichBook(db, book), notes, loans, shelves, related, copies, work });
 });
 
-// Genera numero inventario univoco
-function generateInvNum(db) {
-  let num, exists;
-  do {
-    num = 'CP' + String(Math.floor(100000 + Math.random() * 900000));
-    exists = db.prepare('SELECT id FROM books WHERE inventory_number = ?').get(num);
-  } while (exists);
-  return num;
-}
+// Genera numero inventario univoco (fra record e copie)
+const generateInvNum = nuovoInventario;
 
 // POST /api/books
 router.post('/', (req, res) => {
@@ -247,8 +250,8 @@ router.post('/', (req, res) => {
       .run(id, author_id, role, i);
   }
 
-  // Aggiorna FTS
   allineaTipoEbook(db, id);
+  completaNuovo(db, id, req.body);
 
   const book = db.prepare('SELECT * FROM books WHERE id = ?').get(id);
   res.status(201).json(enrichBook(db, book));
@@ -296,7 +299,10 @@ router.patch('/:id', (req, res) => {
       'inscriptions','purchase_date','insurance_flag','insurance_value','insurance_policy',
       // Tipo del record e riferimenti esterni
       'item_type','ebook_server','ebook_external_id','ebook_url',
-      'artwork_place','artwork_date','artwork_technique','artwork_image'
+      'artwork_place','artwork_date','artwork_technique','artwork_image',
+      // Catalogazione e opera
+      'dewey','dewey_label','subjects','collana','sbn_bid','uniform_title','height_cm',
+      'work_id','work_relation'
     ];
 
     const updates = [];
@@ -306,7 +312,7 @@ router.patch('/:id', (req, res) => {
       if (!existingCols.has(key)) continue;   // salta colonne non ancora migrate
       const val = req.body[key];
       updates.push(`${key} = ?`);
-      if (key === 'tags' || key === 'inscriptions' || key === 'cover_palette' || key === 'value_log') {
+      if (key === 'tags' || key === 'inscriptions' || key === 'cover_palette' || key === 'value_log' || key === 'subjects') {
         params.push(typeof val === 'string' ? val : JSON.stringify(val));
       } else if (typeof val === 'boolean') {
         params.push(val ? 1 : 0);
@@ -360,11 +366,12 @@ router.patch('/:id', (req, res) => {
   }
 });
 
-// DELETE /api/books/:id
+// DELETE /api/books/:id — il libro va nel cestino, da dove si può ripristinare
 router.delete('/:id', (req, res) => {
   const db = getDb();
-  db.prepare('DELETE FROM books WHERE id = ?').run(req.params.id);
-  res.json({ ok: true });
+  const voce = cestina(db, req.params.id);
+  if (!voce) return res.status(404).json({ error: 'Libro non trovato' });
+  res.json({ ok: true, cestino: voce });
 });
 
 // GET /api/books/:id/shelves — scaffali che contengono questo libro
@@ -475,6 +482,43 @@ router.post('/covers/download-missing', async (req, res) => {
 });
 
 /**
+ * Dopo l'inserimento di un record: i campi di catalogazione, l'ISBN nelle due
+ * forme e una scheda copia per ogni volume posseduto, se il record è cartaceo.
+ * Esportata perché la usano anche import e collegamento degli ebook.
+ */
+function completaNuovo(db, id, dati = {}) {
+  const extra = {};
+  if (dati.dewey) extra.dewey = String(dati.dewey).trim();
+  if (dati.dewey_label) extra.dewey_label = dati.dewey_label;
+  if (Array.isArray(dati.subjects)) extra.subjects = JSON.stringify(dati.subjects);
+  if (dati.collana) extra.collana = dati.collana;
+  if (dati.sbn_bid) extra.sbn_bid = dati.sbn_bid;
+  if (dati.uniform_title) extra.uniform_title = dati.uniform_title;
+  if (dati.work_id) extra.work_id = dati.work_id;
+  if (dati.work_relation) extra.work_relation = dati.work_relation;
+  const b = db.prepare('SELECT isbn10, isbn13, item_type, format, status, copies_owned, inventory_number FROM books WHERE id = ?').get(id);
+  if (!b) return;
+  const isbn = normalizzaIsbn(b.isbn13 || b.isbn10);
+  if (isbn) {
+    if (!b.isbn13 && isbn.isbn13) extra.isbn13 = isbn.isbn13;
+    if (!b.isbn10 && isbn.isbn10) extra.isbn10 = isbn.isbn10;
+  }
+  const chiavi = Object.keys(extra);
+  if (chiavi.length) {
+    db.prepare(`UPDATE books SET ${chiavi.map(k => `${k} = ?`).join(', ')} WHERE id = ?`)
+      .run(...chiavi.map(k => extra[k]), id);
+  }
+  const cartaceo = (b.item_type || 'cartaceo') === 'cartaceo' && b.format !== 'ebook' && b.status !== 'wishlist';
+  if (cartaceo && !db.prepare('SELECT 1 FROM copies WHERE book_id = ?').get(id)) {
+    const n = Math.max(1, parseInt(b.copies_owned) || 1);
+    const ins = db.prepare('INSERT INTO copies (id, book_id, numero, inventory_number) VALUES (?,?,?,?)');
+    for (let i = 1; i <= n; i++) {
+      ins.run(uuidv4(), id, i, i === 1 && b.inventory_number ? b.inventory_number : generateInvNum(db));
+    }
+  }
+}
+
+/**
  * Tiene allineati i due campi del tipo: format descrive la rilegatura,
  * item_type è il tipo autoritativo. Chi salva un record come 'ebook' nella
  * rilegatura intende un ebook, quindi lo diventa anche di tipo.
@@ -487,3 +531,5 @@ function allineaTipoEbook(db, bookId) {
 }
 
 module.exports = router;
+module.exports.completaNuovo = completaNuovo;
+module.exports.enrichBook = enrichBook;

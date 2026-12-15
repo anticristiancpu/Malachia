@@ -24,9 +24,10 @@ import Editori           from './pages/Editori.jsx';
 import Impostazioni      from './pages/Impostazioni.jsx';
 import CollezioneTolkien from './pages/CollezioneTolkien.jsx';
 import Desiderata        from './pages/Desiderata.jsx';
-import Collocazione      from './pages/Collocazione.jsx';
+import Vicinato          from './pages/Vicinato.jsx';
+import Catalogo          from './pages/Catalogo.jsx';
+import Inventario        from './pages/Inventario.jsx';
 import Ebook             from './pages/Ebook.jsx';
-import Sistema           from './pages/Sistema.jsx';
 
 /* ── Motore slideshow ────────────────────────────────────────────────── */
 function SlideshowEngine() {
@@ -123,9 +124,13 @@ export default function App() {
               <Route path="/autori/:id"         element={<DettaglioAutore />} />
               <Route path="/editori"            element={<Editori />} />
               <Route path="/note"               element={<Note />} />
-              <Route path="/collocazione"       element={<Collocazione />} />
+              <Route path="/vicinato"           element={<Vicinato />} />
+              <Route path="/collocazione"       element={<Navigate to="/vicinato" replace />} />
+              <Route path="/catalogo"           element={<Catalogo />} />
+              <Route path="/catalogo/:scheda"   element={<Catalogo />} />
+              <Route path="/inventario"         element={<Inventario />} />
+              <Route path="/inventario/:id"     element={<Inventario />} />
               <Route path="/ebook"              element={<Ebook />} />
-              <Route path="/sistema"            element={<Sistema />} />
               <Route path="/scaffali"           element={<Scaffali />} />
               <Route path="/scaffali/:id"       element={<DettaglioScaffale />} />
               <Route path="/mappa"              element={<Mappa />} />

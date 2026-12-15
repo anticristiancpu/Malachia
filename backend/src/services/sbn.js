@@ -193,4 +193,144 @@ async function getByISBN(isbn) {
   }
 }
 
-module.exports = { searchBooks, searchByTitleAuthor, getByISBN };
+/* ── Scheda completa: soggetti, Dewey, collana, titolo dell'opera ─────
+   La ricerca dà solo i dati essenziali. La scheda vera si legge in due passi:
+   1. opacmobilegw/search.json trova il BID (per ISBN o per titolo e autore);
+   2. opac-api/title restituisce la scheda a tabella, la stessa che si vede
+      sul sito, con Soggetti, Classificazione Dewey, Collezione e Titolo di
+      opera (il titolo uniforme, che lega le edizioni della stessa opera). */
+
+const MOBILE = 'https://opac.sbn.it/opacmobilegw';
+const HEADERS_JSON = { 'User-Agent': HEADERS['User-Agent'], 'Accept': 'application/json', 'Referer': 'https://opac.sbn.it/' };
+
+async function cercaBid({ isbn, title, author }) {
+  const params = isbn ? { isbn: String(isbn).replace(/[-\s]/g, '') }
+                      : { any: [title, author].filter(Boolean).join(' '), type: 0, rows: 10 };
+  if (!params.isbn && !params.any) return null;
+  const r = await axios.get(`${MOBILE}/search.json`, { params, headers: HEADERS_JSON, timeout: 18000 });
+  const recs = (r.data?.briefRecords || []).filter(x => x.livello === 'Monografia');
+  if (!recs.length) return null;
+  if (isbn) return recs[0];
+  // per titolo: si sceglie la monografia il cui titolo comincia come quello cercato
+  const { chiaveTitolo, chiaveNome } = require('./testo');
+  const kt = chiaveTitolo(title);
+  const ka = chiaveNome(author);
+  return recs.find(x => chiaveTitolo((x.titolo || '').split(' / ')[0]) === kt
+                      && (!ka || chiaveNome(x.autorePrincipale) === ka)) || null;
+}
+
+function testoCella(c) {
+  if (!c) return '';
+  if (c.value) return String(c.value).trim();
+  if (c.label) return String(c.label).trim();
+  if (Array.isArray(c.values)) return c.values.map(v => [v.value, v.label].filter(Boolean).join(' ')).join(' ; ');
+  if (Array.isArray(c.contents)) return c.contents.map(testoCella).filter(Boolean).join(' ');
+  return '';
+}
+
+const LINGUE = {
+  italiano: 'it', inglese: 'en', francese: 'fr', tedesco: 'de', spagnolo: 'es',
+  portoghese: 'pt', latino: 'la', greco: 'el', 'greco antico': 'grc', 'greco moderno': 'el',
+  russo: 'ru', olandese: 'nl', ebraico: 'he', arabo: 'ar', cinese: 'zh', giapponese: 'ja',
+  polacco: 'pl', ceco: 'cs', ungherese: 'hu', svedese: 'sv', danese: 'da', norvegese: 'no',
+  catalano: 'ca', romeno: 'ro', turco: 'tr', sanscrito: 'sa', persiano: 'fa',
+};
+function codiceLingua(nome) {
+  const n = String(nome || '').toLowerCase().split(/[,;]/)[0].trim();
+  return LINGUE[n] || n || null;
+}
+
+function parseScheda(risultato) {
+  const righe = {};
+  for (const blocco of risultato.contents || []) {
+    for (const riga of blocco.body || []) {
+      const titolo = riga[0]?.value;
+      if (titolo) righe[titolo.trim()] = riga[1];
+    }
+  }
+  const out = { sbn_bid: risultato.id || null };
+
+  const sog = righe['Soggetti'];
+  if (sog?.values) out.subjects = sog.values.map(v => String(v.value || '').trim()).filter(Boolean);
+
+  const dew = righe['Classificazione Dewey'];
+  if (dew?.values?.[0]) {
+    out.dewey = String(dew.values[0].value || '').trim() || null;
+    // "(23.) EBRAISMO. TRADIZIONI, RITI" → "Ebraismo. Tradizioni, riti"
+    const et = String(dew.values[0].label || '').replace(/^\(\d+\.?\)\s*/, '').trim();
+    out.dewey_label = et
+      ? (et.charAt(0) + et.slice(1).toLowerCase()).replace(/([.;]\s+)([a-zà-ù])/g, (m, a, b) => a + b.toUpperCase())
+      : null;
+  }
+
+  const coll = righe['Collezione'];
+  if (coll?.values?.[0]) {
+    out.collana = String(coll.values[0].value || '').trim() || null;
+    const n = String(coll.values[0].label || '').replace(/^;\s*/, '').trim();
+    if (n) out.collana_numero = n;
+  }
+
+  // Titolo di opera: il primo link porta il titolo uniforme
+  const op = righe['Titolo di opera'];
+  const primoLink = (function scava(c) {
+    if (!c) return null;
+    if (Array.isArray(c.values) && c.values[0]?.value) return c.values[0].value;
+    for (const x of c.contents || []) { const r = scava(x); if (r) return r; }
+    return null;
+  })(op);
+  if (primoLink) out.uniform_title = String(primoLink).trim();
+
+  const fis = testoCella(righe['Descrizione fisica']);
+  if (fis) {
+    const cm = fis.match(/(\d+(?:[.,]\d+)?)\s*cm/);
+    if (cm) out.height_cm = parseFloat(cm[1].replace(',', '.'));
+    // pagine: il numero più grande prima di "p."
+    const p = [...fis.matchAll(/(\d+)\s*p\./g)].map(m => +m[1]);
+    if (p.length) out.pages = Math.max(...p);
+  }
+
+  const ed = testoCella(righe['Edizione']);
+  if (ed) out.edition_statement = ed;
+  const linguaOrig = testoCella(righe["Lingua dell'opera originale"]);
+  if (linguaOrig) out.original_language = codiceLingua(linguaOrig);
+  const lingua = testoCella(righe['Lingua di pubblicazione']);
+  if (lingua) out.language = codiceLingua(lingua);
+  const pub = testoCella(righe['Pubblicazione']);
+  if (pub) {
+    const { publisher, year } = parsePubInfo(pub);
+    out.publisher = publisher;
+    out.year = year;
+    const luogo = pub.split(/\s*:\s*/)[0];
+    if (luogo && luogo !== pub) out.publisher_place = luogo.trim();
+  }
+  const numeri = righe['Numeri'];
+  if (numeri?.contents) {
+    for (const n of numeri.contents) {
+      if (String(n.key || '').includes('ISBN')) {
+        const v = String(n.value || '').replace(/[^0-9X]/gi, '');
+        if (v.length === 13) out.isbn13 = v;
+        else if (v.length === 10) out.isbn10 = v;
+      }
+    }
+  }
+  return out;
+}
+
+/* Scheda completa per ISBN o per titolo e autore. null se non trovata. */
+async function getDettaglio({ isbn, title, author, bid } = {}) {
+  let id = bid || null;
+  if (!id) {
+    const breve = await cercaBid({ isbn, title, author });
+    if (!breve) return null;
+    id = String(breve.codiceIdentificativo || '').replace(/\\/g, '');
+  }
+  if (!id) return null;
+  const r = await axios.get(`${BASE}/o/opac-api/title`, {
+    params: { id, core: 'sbn' }, headers: HEADERS_JSON, timeout: 20000,
+  });
+  const ris = r.data?.data?.results?.[0];
+  if (!ris) return null;
+  return parseScheda(ris);
+}
+
+module.exports = { searchBooks, searchByTitleAuthor, getByISBN, getDettaglio };

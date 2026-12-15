@@ -64,6 +64,9 @@ const PRINCIPALI = [
 const ALTRE = [
   { etichetta: 'Autori',        percorso: '/autori' },
   { etichetta: 'Editori',       percorso: '/editori' },
+  { etichetta: 'Buon vicinato', percorso: '/vicinato' },
+  { etichetta: 'Inventario',    percorso: '/inventario' },
+  { etichetta: 'Catalogo',      percorso: '/catalogo' },
   { etichetta: 'Desiderata',    percorso: '/desiderata' },
   { etichetta: 'Note',          percorso: '/note' },
   { etichetta: 'Annales',       percorso: '/annales' },
