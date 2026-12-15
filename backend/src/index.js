@@ -97,9 +97,18 @@ app.use('/api/genres', require('./routes/genres'));
 app.use('/api/publishers', require('./routes/publishers'));
 app.use('/api/settings', require('./routes/settings'));
 app.use('/api/prices',   require('./routes/prices'));
-app.use('/api/placement', require('./routes/placement'));
 app.use('/api/bookorbit', require('./routes/bookorbit'));
 app.use('/api/libraries', require('./routes/libraries'));
+app.use('/api/cestino', require('./routes/cestino'));
+app.use('/api/copies', require('./routes/copies'));
+app.use('/api/works', require('./routes/works'));
+app.use('/api/arricchimento', require('./routes/arricchimento'));
+app.use('/api/importazione', require('./routes/importazione'));
+app.use('/api/vicinato', require('./routes/vicinato'));
+app.use('/api/inventario', require('./routes/inventario'));
+
+// Il cestino si svuota da solo delle voci più vecchie del periodo scelto
+try { require('./cestino').pulisciScaduti(getDb()); } catch {}
 
 // Export CSV/JSON
 app.get('/api/export/csv', (req, res) => {

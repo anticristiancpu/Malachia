@@ -506,8 +506,8 @@ function BookContextMenu({
         ) : (
           <div style={{ padding: '8px 14px' }}>
             <div style={{ fontSize: 11, color: 'var(--m-vermilion)', marginBottom: 7, lineHeight: 1.4 }}>
-              Eliminare definitivamente <strong>{book.title}</strong>?<br/>
-              <span style={{ color: 'var(--m-ink-muted)' }}>Questa azione non è reversibile.</span>
+              Spostare <strong>{book.title}</strong> nel cestino?<br/>
+              <span style={{ color: 'var(--m-ink-muted)' }}>Potrai ripristinarlo da Catalogo › Cestino.</span>
             </div>
             <div style={{ display: 'flex', gap: 6 }}>
               <button
@@ -1132,7 +1132,7 @@ export default function Libreria() {
       setTotal(t => Math.max(0, t - 1));
       setTotalAll(t => Math.max(0, t - 1));
       _libCache.clear(); // i dati in cache non sono più aggiornati
-      toast(`"${book.title}" eliminato`, 'success');
+      toast(`"${book.title}" spostato nel cestino`, 'success');
       window.dispatchEvent(new CustomEvent('malachia:stats-changed'));
     } catch { toast('Errore durante l\'eliminazione', 'error'); }
   }

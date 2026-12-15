@@ -163,12 +163,86 @@ export const prices = {
   search: (params) => api.get('/prices/search', { params }).then(r => r.data),
 };
 
-export const placement = {
-  tree:  ()       => api.get('/placement/tree').then(r => r.data),
-  books: (params) => api.get('/placement/books', { params }).then(r => r.data),
-  facets: ()      => api.get('/placement/facets').then(r => r.data),
-  set:   (id, placement_id) => api.patch(`/placement/books/${id}`, { placement_id }).then(r => r.data),
-  bulk:  (ids, placement_id) => api.post('/placement/bulk', { ids, placement_id }).then(r => r.data),
+export const vicinato = {
+  get:        ()         => api.get('/vicinato').then(r => r.data),
+  calcola:    (misure)   => api.post('/vicinato/calcola', misure || {}).then(r => r.data),
+  applica:    (token)    => api.post('/vicinato/applica', { token }).then(r => r.data),
+  libro:      (id)       => api.get(`/vicinato/libro/${id}`).then(r => r.data),
+  aggiornaLibro: (id, data) => api.patch(`/vicinato/libro/${id}`, data).then(r => r.data),
+  togli:      (id)       => api.delete(`/vicinato/libro/${id}`).then(r => r.data),
+  proposta:   (id)       => api.get(`/vicinato/proposta/${id}`).then(r => r.data),
+  colloca:    (data)     => api.post('/vicinato/colloca', data).then(r => r.data),
+  collocaTutti: ()       => api.post('/vicinato/colloca-tutti').then(r => r.data),
+  sezione:    (id, data) => api.patch(`/vicinato/sezioni/${id}`, data).then(r => r.data),
+  spostamenti: (limit)   => api.get('/vicinato/spostamenti', { params: { limit } }).then(r => r.data),
+  pesi:       ()         => api.get('/vicinato/pesi').then(r => r.data),
+  salvaPesi:  (pesi)     => api.put('/vicinato/pesi', pesi).then(r => r.data),
+  wikidata:   ()         => api.get('/vicinato/wikidata').then(r => r.data),
+  wikidataAvvia: (opz)   => api.post('/vicinato/wikidata/avvia', opz || {}).then(r => r.data),
+  wikidataFerma: ()      => api.post('/vicinato/wikidata/ferma').then(r => r.data),
+  piano:      (library_id) => api.get('/vicinato/piano', { params: { library_id } }).then(r => r.data),
+  ripiano:    (data)     => api.patch('/vicinato/ripiano', data).then(r => r.data),
+  applicaPiano: (library_id) => api.post('/vicinato/piano/applica', { library_id }).then(r => r.data),
+};
+
+export const cestino = {
+  list:       ()   => api.get('/cestino').then(r => r.data),
+  ripristina: (id) => api.post(`/cestino/${id}/ripristina`).then(r => r.data),
+  elimina:    (id) => api.delete(`/cestino/${id}`).then(r => r.data),
+  svuota:     ()   => api.delete('/cestino').then(r => r.data),
+};
+
+export const copies = {
+  list:   (book_id)  => api.get('/copies', { params: { book_id } }).then(r => r.data),
+  create: (data)     => api.post('/copies', data).then(r => r.data),
+  update: (id, data) => api.patch(`/copies/${id}`, data).then(r => r.data),
+  delete: (id)       => api.delete(`/copies/${id}`).then(r => r.data),
+};
+
+export const works = {
+  list:     (search)   => api.get('/works', { params: { search } }).then(r => r.data),
+  get:      (id)       => api.get(`/works/${id}`).then(r => r.data),
+  proposte: ()         => api.get('/works/proposte').then(r => r.data),
+  ignora:   (firma)    => api.post('/works/proposte/ignora', { firma }).then(r => r.data),
+  create:   (data)     => api.post('/works', data).then(r => r.data),
+  update:   (id, data) => api.patch(`/works/${id}`, data).then(r => r.data),
+  delete:   (id)       => api.delete(`/works/${id}`).then(r => r.data),
+  aggiungi: (id, book_id, relation) => api.post(`/works/${id}/libri`, { book_id, relation }).then(r => r.data),
+  togli:    (id, bookId) => api.delete(`/works/${id}/libri/${bookId}`).then(r => r.data),
+};
+
+export const arricchimento = {
+  riepilogo: ()     => api.get('/arricchimento').then(r => r.data),
+  avvia:     (opz)  => api.post('/arricchimento/avvia', opz || {}).then(r => r.data),
+  ferma:     ()     => api.post('/arricchimento/ferma').then(r => r.data),
+  giro:      ()     => api.get('/arricchimento/giro').then(r => r.data),
+  libro:     (id, campi) => api.post(`/arricchimento/libro/${id}`, { campi }).then(r => r.data),
+  registro:  (params) => api.get('/arricchimento/registro', { params }).then(r => r.data),
+  annulla:   (data) => api.post('/arricchimento/annulla', data).then(r => r.data),
+};
+
+export const importazione = {
+  anteprima: (file, formato) => {
+    const fd = new FormData(); fd.append('file', file);
+    if (formato) fd.append('formato', formato);
+    return api.post('/importazione/anteprima', fd).then(r => r.data);
+  },
+  conferma: (data) => api.post('/importazione/conferma', data).then(r => r.data),
+  storico:  ()     => api.get('/importazione/storico').then(r => r.data),
+  get:      (id)   => api.get(`/importazione/${id}`).then(r => r.data),
+};
+
+export const inventario = {
+  zone:    ()         => api.get('/inventario/zone').then(r => r.data),
+  list:    ()         => api.get('/inventario').then(r => r.data),
+  apri:    (data)     => api.post('/inventario', data).then(r => r.data),
+  get:     (id)       => api.get(`/inventario/${id}`).then(r => r.data),
+  leggi:   (id, data) => api.post(`/inventario/${id}/leggi`, data).then(r => r.data),
+  elenco:  (id, codici) => api.post(`/inventario/${id}/elenco`, { codici }).then(r => r.data),
+  annullaLettura: (id, scanId) => api.delete(`/inventario/${id}/letture/${scanId}`).then(r => r.data),
+  chiudi:  (id, segna_mancanti) => api.post(`/inventario/${id}/chiudi`, { segna_mancanti }).then(r => r.data),
+  riapri:  (id)       => api.post(`/inventario/${id}/riapri`).then(r => r.data),
+  elimina: (id)       => api.delete(`/inventario/${id}`).then(r => r.data),
 };
 
 export const settings = {

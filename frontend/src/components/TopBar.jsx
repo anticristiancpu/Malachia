@@ -11,9 +11,16 @@ const TABS = [
     dropdown: [
       { label: 'Autori',  path: '/autori' },
       { label: 'Editori', path: '/editori' },
+      { label: 'Catalogo', path: '/catalogo' },
     ],
   },
-  { label: 'Scaffali',   path: '/scaffali' },
+  {
+    label: 'Scaffali',   path: '/scaffali',
+    dropdown: [
+      { label: 'Buon vicinato', path: '/vicinato' },
+      { label: 'Inventario',    path: '/inventario' },
+    ],
+  },
   { label: 'Ebook',        path: '/ebook' },
   { label: 'Desiderata', path: '/desiderata' },
   { label: 'Note',       path: '/note' },

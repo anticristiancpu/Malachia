@@ -4,6 +4,7 @@ import BookCover from '../components/BookCover.jsx';
 import Stars from '../components/Stars.jsx';
 import { books as booksApi, notes as notesApi, loans as loansApi, authors as authorsApi, prices as pricesApi, shelves as shelvesApi } from '../api/index.js';
 import { useToast } from '../components/Toast.jsx';
+import { Catalogazione, SchedaCopie, SchedaEdizioni, SchedaVicinato } from '../components/SchedeLibro.jsx';
 import dayjs from 'dayjs';
 
 const STATUS_LABELS = { tbr: 'Da leggere', reading: 'In lettura', read: 'Letto', abandoned: 'Abbandonato' };
@@ -350,7 +351,7 @@ export default function DettaglioLibro() {
   useEffect(() => {
     booksApi.get(id).then(b => {
       setBook(b);
-      setEditData({ ...b, authors_str: (b.authors || []).map(a => a.name).join(', ') });
+      setEditData({ ...b, authors_str: (b.authors || []).map(a => a.name).join(', '), subjects_str: (b.subjects || []).join('; ') });
       setLoading(false);
     }).catch(() => navigate('/libreria'));
   }, [id]);
@@ -358,7 +359,8 @@ export default function DettaglioLibro() {
   async function saveEdit() {
     let saved = false;
     try {
-      const { authors_str, author_name_temp, authors: _authors, ...bookFields } = editData;
+      const { authors_str, author_name_temp, authors: _authors, subjects_str, copies: _c, work: _w, notes: _n, loans: _l, shelves: _s, related: _r, ...bookFields } = editData;
+      if (subjects_str !== undefined) bookFields.subjects = String(subjects_str).split(';').map(s => s.trim()).filter(Boolean);
       if (bookFields.cover_local) bookFields.cover_local = String(bookFields.cover_local).split('?')[0];
       const namesStr = authors_str ?? author_name_temp ?? '';
       const names    = namesStr.split(',').map(s => s.trim()).filter(Boolean);
@@ -380,7 +382,7 @@ export default function DettaglioLibro() {
     try {
       const fresh = await booksApi.get(id);
       setBook(fresh);
-      setEditData({ ...fresh, authors_str: (fresh.authors || []).map(a => a.name).join(', ') });
+      setEditData({ ...fresh, authors_str: (fresh.authors || []).map(a => a.name).join(', '), subjects_str: (fresh.subjects || []).join('; ') });
     } catch {}
     if (saved) {
       toast('Libro aggiornato', 'success');
@@ -393,7 +395,7 @@ export default function DettaglioLibro() {
     setDeleting(true);
     try {
       await booksApi.delete(id);
-      toast(`"${book.title}" eliminato`, 'success');
+      toast(`"${book.title}" spostato nel cestino`, 'success');
       navigate('/libreria');
     } catch {
       toast('Errore durante l\'eliminazione', 'error');
@@ -451,6 +453,12 @@ export default function DettaglioLibro() {
   const authorLine     = book.authors?.map(a => a.name).join(', ') || book.author_names || '';
   const readingHistory = book.reading_history || [];
   const firstFragment  = (book.notes || []).find(n => n.quote?.trim());
+  const cartaceo       = book.status !== 'wishlist' && (book.item_type || 'cartaceo') === 'cartaceo' && book.format !== 'ebook';
+  const ricarica       = async () => {
+    const fresh = await booksApi.get(id);
+    setBook(fresh);
+    setEditData({ ...fresh, authors_str: (fresh.authors || []).map(a => a.name).join(', '), subjects_str: (fresh.subjects || []).join('; ') });
+  };
   const genrePart      = book.genre_name || book.genre || null;
   const eyebrowText    = [STATUS_LABELS[book.status], genrePart].filter(Boolean).join(' · ');
 
@@ -711,6 +719,8 @@ export default function DettaglioLibro() {
               { id: 'frammenti', label: 'Frammenti' },
               { id: 'prestiti',  label: 'Prestiti'  },
               { id: 'storico',   label: 'Storico'   },
+              ...(cartaceo ? [{ id: 'copie', label: (book.copies?.length || 0) > 1 ? `Copie · ${book.copies.length}` : 'Copia' }, { id: 'vicinato', label: 'Vicini' }] : []),
+              { id: 'edizioni',  label: book.work_id ? 'Edizioni' : 'Opera' },
             ].map(t => (
               <button
                 key={t.id}
@@ -791,6 +801,8 @@ export default function DettaglioLibro() {
                   </div>
                 )}
 
+                <Catalogazione book={book} onAggiornato={ricarica}/>
+
                 {/* Fonti esterne */}
                 {(book.goodreads_id || book.google_books_id) && (
                   <div style={{ marginTop: 20, paddingTop: 18, ...S.rule }}>
@@ -853,6 +865,10 @@ export default function DettaglioLibro() {
                 )}
               </div>
             )}
+
+            {tab === 'copie'    && <SchedaCopie book={book} onAggiornato={ricarica}/>}
+            {tab === 'vicinato' && <SchedaVicinato book={book}/>}
+            {tab === 'edizioni' && <SchedaEdizioni book={book} onAggiornato={ricarica}/>}
 
             {/* ─── TAB: Frammenti ─── */}
             {tab === 'frammenti' && (
@@ -1004,13 +1020,12 @@ export default function DettaglioLibro() {
             onClick={e => e.stopPropagation()}>
             <div style={{ fontFamily: "'Cinzel', serif", textTransform: 'uppercase', letterSpacing: '0.22em', fontSize: 10, color: 'var(--cine-vermilion)', marginBottom: 14 }}>Elimina libro</div>
             <div style={{ fontFamily: "'Agmena Pro', Georgia, serif", fontSize: 14, lineHeight: 1.65, color: 'rgba(232,220,192,0.85)', marginBottom: 22 }}>
-              Stai per eliminare definitivamente <strong style={{ color: 'var(--cine-cream)' }}>{book.title}</strong>.<br/>
-              Saranno rimosse anche note, storico di lettura e prestiti associati.<br/>
-              <span style={{ color: 'var(--cine-vermilion)' }}>Questa azione non è reversibile.</span>
+              <strong style={{ color: 'var(--cine-cream)' }}>{book.title}</strong> va nel cestino, con note, letture, copie e posti negli scaffali.<br/>
+              Puoi ripristinarlo da Catalogo › Cestino.
             </div>
             <div style={{ display: 'flex', gap: 10 }}>
               <button style={{ flex: 1, padding: '8px 0', textAlign: 'center', background: 'rgba(192,83,59,0.85)', border: '1px solid var(--cine-vermilion)', color: '#fff', cursor: 'pointer', fontFamily: "'Cinzel', serif", textTransform: 'uppercase', letterSpacing: '0.18em', fontSize: 10, fontWeight: 500 }}
-                onClick={deleteBook} disabled={deleting}>{deleting ? '…' : 'Sì, elimina'}</button>
+                onClick={deleteBook} disabled={deleting}>{deleting ? '…' : 'Sposta nel cestino'}</button>
               <button style={{ flex: 1, padding: '8px 0', textAlign: 'center', background: 'transparent', border: '1px solid rgba(216,180,106,0.28)', color: 'rgba(232,220,192,0.7)', cursor: 'pointer', fontFamily: "'Cinzel', serif", textTransform: 'uppercase', letterSpacing: '0.18em', fontSize: 10, fontWeight: 500 }}
                 onClick={() => setConfirmDelete(false)} disabled={deleting}>Annulla</button>
             </div>
@@ -1030,6 +1045,9 @@ export default function DettaglioLibro() {
                 ['Autore/i (separati da virgola)', 'authors_str'], ['Editore', 'publisher'], ['Anno', 'year'],
                 ['Pagine', 'pages'], ['Lingua', 'language'], ['ISBN-13', 'isbn13'], ['ISBN-10', 'isbn10'],
                 ['Serie', 'series_name'], ['Volume #', 'series_volume'],
+                ['Collana', 'collana'], ['Titolo dell\'opera (uniforme)', 'uniform_title'],
+                ['Dewey', 'dewey'], ['Voce Dewey', 'dewey_label'],
+                ['Soggetti (separati da ;)', 'subjects_str'], ['Lingua originale', 'original_language'],
                 ['Stanza', 'location_room'], ['Libreria', 'location_bookcase'],
               ].map(([label, key]) => (
                 <div key={key} className="m-field">

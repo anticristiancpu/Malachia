@@ -8,7 +8,7 @@ const DB_PATH = process.env.DB_PATH || path.join(__dirname, '../../../data/malac
 // Versione dello schema. Va alzata di uno ogni volta che si aggiunge una
 // migrazione: è questo numero a dire se c'è davvero qualcosa da applicare,
 // e quindi se serve un backup prima di toccare il database.
-const VERSIONE_SCHEMA = 8;
+const VERSIONE_SCHEMA = 9;
 
 // Quante copie di sicurezza tenere accanto al database.
 const BACKUP_DA_TENERE = 5;
@@ -108,7 +108,44 @@ function initSchema() {
 
   runMigrations();
   if (versione < 8) convertiInFila();
+  if (versione < 9) creaCopieIniziali();
   db.pragma(`user_version = ${VERSIONE_SCHEMA}`);
+}
+
+/* Schema 9: ogni volume fisico ha la sua scheda.
+   Per ogni record cartaceo nascono tante copie quante ne diceva copies_owned.
+   La prima eredita numero d'inventario e dati da collezionista del record,
+   così niente di quello che era già scritto va perso; le altre partono vuote
+   con un numero d'inventario nuovo. Gli ebook non hanno copie fisiche. */
+function creaCopieIniziali() {
+  const crypto = require('crypto');
+  const { nuovoInventario } = require('./inventario');
+  const libri = db.prepare(`
+    SELECT * FROM books
+     WHERE COALESCE(item_type,'cartaceo') = 'cartaceo' AND COALESCE(format,'') <> 'ebook'
+       AND status <> 'wishlist'
+       AND NOT EXISTS (SELECT 1 FROM copies c WHERE c.book_id = books.id)
+  `).all();
+  const ins = db.prepare(`INSERT INTO copies (
+      id, book_id, numero, inventory_number, condition, spine_condition, binding_condition,
+      foxing, underlinings, missing_pages, smell_notes, provenance, previous_owners,
+      ex_libris, stamps, manuscript_notes, inscriptions, signed, acquisition, purchase_date,
+      price, market_value, insurance_value, for_sale, asking_price)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  const insVuota = db.prepare('INSERT INTO copies (id, book_id, numero, inventory_number) VALUES (?,?,?,?)');
+  db.transaction(() => {
+    for (const b of libri) {
+      ins.run(crypto.randomUUID(), b.id, 1, b.inventory_number || nuovoInventario(db),
+        b.condition, b.spine_condition, b.binding_condition,
+        b.foxing || 0, b.underlinings || 0, b.missing_pages || 0, b.smell_notes, b.provenance,
+        b.previous_owners, b.ex_libris, b.stamps, b.manuscript_notes, b.inscriptions || '[]',
+        b.signed || 0, b.acquisition, b.purchase_date, b.price, b.market_value,
+        b.insurance_value, b.for_sale || 0, b.asking_price);
+      const n = Math.max(1, parseInt(b.copies_owned) || 1);
+      for (let i = 2; i <= n; i++) insVuota.run(crypto.randomUUID(), b.id, i, nuovoInventario(db));
+    }
+  })();
+  if (libri.length) console.log(`  ✦ Schede copia create per ${libri.length} libri`);
 }
 
 /* Schema 8: le sezioni diventano etichette nella fila dei libri.
@@ -279,6 +316,175 @@ function runMigrations() {
 
     // Il ripiano dei nuovi arrivi si può togliere da uno scaffale
     'ALTER TABLE shelves ADD COLUMN base_hidden INTEGER DEFAULT 0',
+
+    // ─── Schema 9 ───────────────────────────────────────────────────────
+
+    // Cestino: un record eliminato vi resta per intero (con note, letture,
+    // copie, posti sugli scaffali) finché non lo si ripristina o lo si svuota.
+    `CREATE TABLE IF NOT EXISTS cestino (
+       id TEXT PRIMARY KEY,
+       book_id TEXT,
+       titolo TEXT,
+       autori TEXT,
+       dati TEXT NOT NULL,
+       eliminato_at TEXT DEFAULT (datetime('now'))
+     )`,
+
+    // Opere: più edizioni e traduzioni dello stesso testo sotto un'unica voce.
+    `CREATE TABLE IF NOT EXISTS works (
+       id TEXT PRIMARY KEY,
+       title TEXT NOT NULL,
+       original_title TEXT,
+       author TEXT,
+       original_language TEXT,
+       year INTEGER,
+       notes TEXT,
+       sbn_uniform_title TEXT,
+       created_at TEXT DEFAULT (datetime('now')),
+       updated_at TEXT DEFAULT (datetime('now'))
+     )`,
+    'ALTER TABLE books ADD COLUMN work_id TEXT REFERENCES works(id) ON DELETE SET NULL',
+    // originale | traduzione | nuova_edizione | edizione_critica | adattamento | antologia
+    'ALTER TABLE books ADD COLUMN work_relation TEXT',
+    'CREATE INDEX IF NOT EXISTS idx_books_work ON books(work_id)',
+
+    // Copie fisiche: ogni volume con inventario, stato e storia propri.
+    `CREATE TABLE IF NOT EXISTS copies (
+       id TEXT PRIMARY KEY,
+       book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+       numero INTEGER DEFAULT 1,
+       inventory_number TEXT,
+       stato TEXT DEFAULT 'presente',
+       condition TEXT,
+       spine_condition TEXT,
+       binding_condition TEXT,
+       foxing INTEGER DEFAULT 0,
+       underlinings INTEGER DEFAULT 0,
+       missing_pages INTEGER DEFAULT 0,
+       smell_notes TEXT,
+       provenance TEXT,
+       previous_owners TEXT,
+       ex_libris TEXT,
+       stamps TEXT,
+       manuscript_notes TEXT,
+       inscriptions TEXT DEFAULT '[]',
+       signed INTEGER DEFAULT 0,
+       acquisition TEXT,
+       supplier TEXT,
+       purchase_date TEXT,
+       price REAL,
+       market_value REAL,
+       insurance_value REAL,
+       for_sale INTEGER DEFAULT 0,
+       asking_price REAL,
+       notes TEXT,
+       created_at TEXT DEFAULT (datetime('now')),
+       updated_at TEXT DEFAULT (datetime('now'))
+     )`,
+    'CREATE INDEX IF NOT EXISTS idx_copies_book ON copies(book_id)',
+    'CREATE INDEX IF NOT EXISTS idx_copies_inventory ON copies(inventory_number)',
+
+    // Catalogazione: Dewey, soggetti e collana, presi da SBN o scritti a mano
+    'ALTER TABLE books ADD COLUMN dewey TEXT',
+    'ALTER TABLE books ADD COLUMN dewey_label TEXT',
+    "ALTER TABLE books ADD COLUMN subjects TEXT DEFAULT '[]'",
+    'ALTER TABLE books ADD COLUMN collana TEXT',
+    'ALTER TABLE books ADD COLUMN sbn_bid TEXT',
+    'ALTER TABLE books ADD COLUMN uniform_title TEXT',
+    'ALTER TABLE books ADD COLUMN height_cm REAL',
+    'ALTER TABLE books ADD COLUMN enriched_at TEXT',
+    // categorie di Google Books e Open Library, tenute a parte dai soggetti SBN
+    "ALTER TABLE books ADD COLUMN ext_subjects TEXT DEFAULT '[]'",
+    'CREATE INDEX IF NOT EXISTS idx_books_dewey ON books(dewey)',
+    'CREATE INDEX IF NOT EXISTS idx_books_isbn10 ON books(isbn10)',
+
+    // Registro del completamento automatico: ogni campo riempito, da dove e
+    // quando, così si può controllare e, se serve, annullare.
+    `CREATE TABLE IF NOT EXISTS enrich_log (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       book_id TEXT,
+       field TEXT,
+       old_value TEXT,
+       new_value TEXT,
+       source TEXT,
+       run_id TEXT,
+       undone INTEGER DEFAULT 0,
+       at TEXT DEFAULT (datetime('now'))
+     )`,
+    'CREATE INDEX IF NOT EXISTS idx_enrich_log_book ON enrich_log(book_id)',
+
+    // Storico delle importazioni, con gli errori riga per riga
+    `CREATE TABLE IF NOT EXISTS imports (
+       id TEXT PRIMARY KEY,
+       source TEXT,
+       filename TEXT,
+       total INTEGER DEFAULT 0,
+       created INTEGER DEFAULT 0,
+       updated INTEGER DEFAULT 0,
+       skipped INTEGER DEFAULT 0,
+       failed INTEGER DEFAULT 0,
+       report TEXT DEFAULT '[]',
+       at TEXT DEFAULT (datetime('now'))
+     )`,
+    'ALTER TABLE books ADD COLUMN import_id TEXT',
+
+    // Buon vicinato: un'unica fila per tutta la biblioteca, divisa in
+    // sezioni che nascono dove l'affinità fra vicini si interrompe.
+    `CREATE TABLE IF NOT EXISTS vic_sections (
+       id TEXT PRIMARY KEY,
+       name TEXT,
+       name_locked INTEGER DEFAULT 0,
+       position REAL,
+       terms TEXT DEFAULT '[]',
+       created_at TEXT DEFAULT (datetime('now'))
+     )`,
+    'ALTER TABLE books ADD COLUMN vic_section_id TEXT',
+    'ALTER TABLE books ADD COLUMN vic_position REAL',
+    'ALTER TABLE books ADD COLUMN vic_pinned INTEGER DEFAULT 0',
+    'ALTER TABLE books ADD COLUMN vic_reason TEXT',
+    'CREATE INDEX IF NOT EXISTS idx_books_vic ON books(vic_position)',
+    `CREATE TABLE IF NOT EXISTS vic_moves (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       book_id TEXT,
+       from_section TEXT,
+       to_section TEXT,
+       left_id TEXT,
+       right_id TEXT,
+       reason TEXT,
+       origin TEXT DEFAULT 'manuale',
+       at TEXT DEFAULT (datetime('now'))
+     )`,
+    'CREATE INDEX IF NOT EXISTS idx_vic_moves_book ON vic_moves(book_id)',
+    // Wikidata degli autori: movimento, ambito di lavoro, influenze
+    'ALTER TABLE authors ADD COLUMN wikidata_id TEXT',
+    "ALTER TABLE authors ADD COLUMN wikidata_props TEXT DEFAULT '[]'",
+    'ALTER TABLE authors ADD COLUMN wikidata_at TEXT',
+    // larghezza utile di un ripiano, per versare la fila negli scaffali veri
+    'ALTER TABLE shelf_sections ADD COLUMN width_cm REAL',
+    'ALTER TABLE shelves ADD COLUMN base_width_cm REAL',
+
+    // Controllo dell'inventario
+    `CREATE TABLE IF NOT EXISTS stocktakes (
+       id TEXT PRIMARY KEY,
+       name TEXT,
+       scope_type TEXT,
+       scope_id TEXT,
+       status TEXT DEFAULT 'aperta',
+       expected TEXT DEFAULT '[]',
+       notes TEXT,
+       opened_at TEXT DEFAULT (datetime('now')),
+       closed_at TEXT
+     )`,
+    `CREATE TABLE IF NOT EXISTS stocktake_scans (
+       id INTEGER PRIMARY KEY AUTOINCREMENT,
+       stocktake_id TEXT REFERENCES stocktakes(id) ON DELETE CASCADE,
+       code TEXT,
+       book_id TEXT,
+       copy_id TEXT,
+       outcome TEXT,
+       at TEXT DEFAULT (datetime('now'))
+     )`,
+    'CREATE INDEX IF NOT EXISTS idx_scans_stocktake ON stocktake_scans(stocktake_id)',
   ];
   for (const m of migrations) {
     try { db.exec(m); } catch {}
